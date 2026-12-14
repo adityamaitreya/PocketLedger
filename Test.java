@@ -40,6 +40,18 @@ class Test{
   assert card.transactionTime==java.time.Instant.parse("2026-12-10T16:13:00Z").toEpochMilli();
   assert Rules.parseSms(superCard,java.time.Instant.parse("2027-01-01T10:00:00Z").toEpochMilli()).bankDate.equals("2026-12-10");
   assert Rules.parseSms(superCard.replace("debited","credited"),received)==null;
+  long dec15=java.time.Instant.parse("2026-12-14T20:52:00Z").toEpochMilli();
+  Rules debit=Rules.parseSms("Rs.25.00 debited from Kotak811 a/c XX0076. If this payment fails, amount will be refunded in 3-5 days -Kotak",dec15);
+  assert debit!=null && debit.amount==2500 && debit.ref.isEmpty() && debit.merchant.isEmpty() && debit.bankDate==null;
+  assert Rules.parseSms("Rs.1,250.50 debited from Kotak Bank a/c XX0076. If this payment fails, amount will be refunded in 3-5 days -Kotak",dec15).amount==125050;
+  assert Rules.parseSms("Rs.25.00 credited to Kotak811 a/c XX0076. If this payment fails, amount will be refunded in 3-5 days -Kotak",dec15)==null;
+  Rules sent=Rules.parseSms("Sent Rs.1.00 from XX0076 to Aryan  Patel on 13-Dec-26. UPI ref no. 123456789016. Not you? Tap https://kotk.in/KOTAKD/JoiurI to report -Kotak",dec15);
+  assert sent!=null && sent.amount==100 && sent.merchant.equals("Aryan Patel") && sent.ref.equals("123456789016") && sent.bankDate.equals("2026-12-13");
+  Rules sentAc=Rules.parseSms("Sent Rs.1.00 from Kotak Bank A/c X0076 to JYOTI  SHARMA on 13-12-26. UPI Ref 123456789011. Not done by you? Tap https://kotak.bank.in/KBANKT/Fraud",dec15);
+  assert sentAc!=null && sentAc.amount==100 && sentAc.merchant.equals("JYOTI SHARMA") && sentAc.ref.equals("123456789011") && sentAc.bankDate.equals("2026-12-13");
+  assert Rules.parseSms("Received Rs.35.00 from VAIBHAV  SHARMA in your Kotak811 a/c XX0076 on 15-Dec-26. UPI ref no. 123456789058. View balance: https://kotk.in/KOTAKD/JpzHcQ -Kotak",dec15)==null;
+  assert Rules.parseSms("DO NOT SHARE OTP WITH ANYONE!123470 is the OTP for txn of INR 165.00 at PAYTM using Kotak Bank Card 0058  (valid for 3 mins).",dec15)==null;
+  assert java.util.Arrays.asList(Alerts.apps).contains("com.kotak811mobilebankingapp.instantsavingsupiscanandpayrecharge");
   System.out.println("Rule tests passed");
  }
 }

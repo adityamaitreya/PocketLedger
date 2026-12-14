@@ -27,6 +27,17 @@ class Rules {
    "^Sent Rs\\.\\s*([\\d,]+(?:\\.\\d{1,2})?) from Kotak Bank AC X+\\d+ to "
    + "([\\w.\\-]+@[\\w.\\-]+) on (\\d{2}-\\d{2}-\\d{2})\\.\\s*UPI Ref (\\d{12})"
    + "\\.?(?:\\s+Not you,?\\s+https?://\\S+)?$", Pattern.CASE_INSENSITIVE);
+ // Kotak/Kotak811 debit notice (from Dec 2026). The refund sentence is a standard footer, not a failure.
+ private static final Pattern KOTAK_DEBIT = Pattern.compile(
+   "^Rs\\.?\\s*([\\d,]+(?:\\.\\d{1,2})?) debited from Kotak\\w* (?:Bank )?a/?c X*\\d+\\."
+   + "(?:\\s*If this payment fails, amount will be refunded in [\\d-]+ (?:working )?days\\.?)?\\s*-\\s*Kotak\\.?$", Pattern.CASE_INSENSITIVE);
+ // Kotak "Sent" notice with a payee name and a dd-MMM-yy or dd-MM-yy date.
+ private static final Pattern KOTAK_SENT = Pattern.compile(
+   "^Sent Rs\\.?\\s*([\\d,]+(?:\\.\\d{1,2})?) from (?:Kotak\\w* )?(?:Bank )?(?:a/?c )?X*\\d+ to (.+?) on "
+   + "(\\d{2}-(?:\\d{2}|[a-z]{3})-\\d{2})\\.\\s*UPI ref(?: no\\.?)?[: ]*(\\d{12})\\b.*$", Pattern.CASE_INSENSITIVE);
+ private static final java.time.format.DateTimeFormatter KOTAK_DATE = new java.time.format.DateTimeFormatterBuilder()
+   .parseCaseInsensitive().appendPattern("[dd-MM-uu][dd-MMM-uu]").toFormatter(Locale.ENGLISH)
+   .withResolverStyle(java.time.format.ResolverStyle.STRICT);
  Long transactionTime;
  private static final Pattern DATED_TIME = Pattern.compile(
    "\\b(\\d{1,2})[-/](\\d{1,2})[-/](\\d{4}|\\d{2})[, ]+(?:at )?(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?:\\s*(AM|PM))?\\b", Pattern.CASE_INSENSITIVE);
@@ -89,7 +100,30 @@ class Rules {
   return result;
  }
  private static Rules parsePayment(String body) {
-  Matcher match = KOTAK_UPI.matcher(body.trim().replaceAll("\\s+", " "));
+  String text = body.trim().replaceAll("\\s+", " ");
+  Matcher debit = KOTAK_DEBIT.matcher(text);
+  if (debit.matches()) {
+   Rules result = new Rules();
+   result.merchant = "";
+   result.ref = "";
+   try { result.amount = new java.math.BigDecimal(debit.group(1).replace(",", "")).movePointRight(2).longValueExact(); }
+   catch (ArithmeticException | NumberFormatException invalid) { return null; }
+   return result.amount > 0 ? result : null;
+  }
+  Matcher sent = KOTAK_SENT.matcher(text);
+  if (sent.matches()) {
+   try {
+    Rules result = new Rules();
+    result.amount = new java.math.BigDecimal(sent.group(1).replace(",", "")).movePointRight(2).longValueExact();
+    result.merchant = sent.group(2).trim();
+    result.bankDate = java.time.LocalDate.parse(sent.group(3), KOTAK_DATE).toString();
+    result.ref = sent.group(4);
+    return result.amount > 0 ? result : null;
+   } catch (ArithmeticException | NumberFormatException | java.time.DateTimeException invalid) {
+    return null;
+   }
+  }
+  Matcher match = KOTAK_UPI.matcher(text);
   if (!match.matches()) return parse(body);
   try {
    Rules result = new Rules();

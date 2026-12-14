@@ -3,7 +3,7 @@ import android.service.notification.*;
 import android.app.Notification;
 import android.os.Bundle;
 public class Alerts extends NotificationListenerService{
- static final String[] apps={"com.google.android.apps.nbu.paisa.user","com.phonepe.app","net.one97.paytm","com.msf.kbank.mobile"};
+ static final String[] apps={"com.google.android.apps.nbu.paisa.user","com.phonepe.app","net.one97.paytm","com.msf.kbank.mobile","com.kotak811mobilebankingapp.instantsavingsupiscanandpayrecharge"};
  public void onNotificationPosted(StatusBarNotification n){
   String pkg=n.getPackageName();
   if(!java.util.Arrays.asList(apps).contains(pkg)||!getSharedPreferences("settings",0).getBoolean(pkg,false))return;

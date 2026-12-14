@@ -55,6 +55,7 @@ const appNames = {
   'com.phonepe.app': 'PhonePe',
   'net.one97.paytm': 'Paytm',
   'com.msf.kbank.mobile': 'Kotak',
+  'com.kotak811mobilebankingapp.instantsavingsupiscanandpayrecharge': 'Kotak811',
 };
 String money(int cents) =>
     '₹${cents ~/ 100}.${(cents % 100).toString().padLeft(2, '0')}';
