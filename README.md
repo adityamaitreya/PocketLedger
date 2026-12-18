@@ -33,7 +33,9 @@ The first command builds the APK. The second installs it on a connected Android 
 
 ## Use the ledger
 
-- **Expenses** shows today’s spending and the monthly total. Add a manual expense with an amount, category, optional payee, date, time, payment method and note. Tap a manual entry to edit it.
+- **Expenses** shows today’s spending, the monthly total, and net spend with the amounts spent and credited since version 8 was installed. Add a manual expense with an amount, category, optional payee, date, time, payment method and note. Tap a manual entry to edit it.
+- **Add money** records money received, such as salary or a refund, or udhar that someone returned. Supported bank SMS and payment alerts for money received are added automatically. A credit that may be a duplicate or a repayment waits under **Check money received**.
+- **Udhari** tracks money per person with four choices: **I gave (udhar diya)**, **I got it back (wapas mila)**, **I took (udhar liya)** and **I returned it (wapas kiya)**. Part payments work, and **Mark fully paid** clears the rest. To turn an expense into udhar, tap it and choose **I gave this as udhar**. Money you gave is not counted as spending.
 - **Search** supports merchant or UPI ID, reference, amount, category and note. Category filters can narrow the results further.
 - **Categorization** lets you label a tracked payment and remember the choice for future payments to that payee.
 - **Monthly** groups spending by category. Change month and expand a category to inspect its transactions. Unconfirmed possible duplicates stay outside totals.
@@ -43,8 +45,11 @@ The first command builds the APK. The second installs it on a connected Android 
 
 ```bash
 flutter analyze
+flutter test
 mkdir -p build/rule-tests
-javac -d build/rule-tests android/app/src/main/java/in/pocket/logbook/Rules.java Test.java
+apps=$(grep -o 'apps={[^;]*' android/app/src/main/java/in/pocket/logbook/Alerts.java)
+echo "package in.pocket.logbook; class Alerts{static final String[] $apps;}" > build/rule-tests/Alerts.java  # stand-in for the Android class
+javac -encoding UTF-8 -d build/rule-tests android/app/src/main/java/in/pocket/logbook/Rules.java Test.java build/rule-tests/Alerts.java
 java -ea -cp build/rule-tests in.pocket.logbook.Test
 ```
 

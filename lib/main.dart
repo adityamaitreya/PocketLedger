@@ -3,10 +3,13 @@ import 'package:flutter/services.dart';
 import 'spending.dart';
 import 'bank_editor.dart';
 part 'expense_editor.dart';
+part 'udhari.dart';
 
 const ink = Color(0xff101b2c);
 const panel = Color(0xff1c2c42);
 const accent = Color(0xff9ac8ff);
+const moneyInColor = Color(0xff8fdcb0);
+const moneyOutColor = Color(0xffffb4ab);
 const categories = {
   'Food': Icons.restaurant,
   'Groceries': Icons.shopping_basket_outlined,
@@ -55,10 +58,11 @@ const appNames = {
   'com.phonepe.app': 'PhonePe',
   'net.one97.paytm': 'Paytm',
   'com.msf.kbank.mobile': 'Kotak',
-  'com.kotak811mobilebankingapp.instantsavingsupiscanandpayrecharge': 'Kotak811',
+  'com.kotak811mobilebankingapp.instantsavingsupiscanandpayrecharge':
+      'Kotak811',
 };
 String money(int cents) =>
-    '₹${cents ~/ 100}.${(cents % 100).toString().padLeft(2, '0')}';
+    '${cents < 0 ? '−' : ''}₹${cents.abs() ~/ 100}.${(cents.abs() % 100).toString().padLeft(2, '0')}';
 
 class LedgerPage extends StatefulWidget {
   const LedgerPage({super.key});
@@ -67,7 +71,9 @@ class LedgerPage extends StatefulWidget {
 }
 
 class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
-  Map data = {};
+  // Screens pushed on top, such as a person's history, listen to this too.
+  final ledgerData = ValueNotifier<Map>({});
+  Map get data => ledgerData.value;
   int tab = 0;
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   final search = TextEditingController();
@@ -89,6 +95,7 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     channel.setMethodCallHandler(null);
     search.dispose();
+    ledgerData.dispose();
     super.dispose();
   }
 
@@ -102,7 +109,7 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
       final result = await channel.invokeMapMethod('state');
       if (mounted)
         setState(() {
-          data = result!;
+          ledgerData.value = result!;
           error = null;
         });
     } on PlatformException catch (e) {
@@ -163,6 +170,20 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
               onPressed: () => Navigator.pop(c, 'edit'),
               child: const Text('Edit expense'),
             ),
+          if (row['udhari'] == null) ...[
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, 'entryToUdhari'),
+              child: const Text('I gave this as udhar'),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, 'entryToIncoming'),
+              child: const Text('This was money received'),
+            ),
+          ] else
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, 'deleteMove'),
+              child: const Text('Not udhar, count as an expense'),
+            ),
           if (row['review'] == 1)
             SimpleDialogOption(
               onPressed: () => Navigator.pop(c, 'confirm'),
@@ -183,7 +204,17 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
       await categorize(row);
       return;
     }
-    if (choice == 'edit') {
+    if (choice == 'entryToUdhari') {
+      if (!mounted) return;
+      final person = await pickPerson(
+        context,
+        List<Map>.from(data['people']),
+        'Who did you give this to?',
+      );
+      if (person != null) await action(choice!, {'id': row['id'], ...person});
+    } else if (choice == 'deleteMove') {
+      await action(choice!, row['moveId']);
+    } else if (choice == 'edit') {
       await add(row);
     } else if (choice != null) {
       await action(choice, row['id']);
@@ -270,22 +301,31 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
 
   Widget ledger() {
     final rows = List<Map>.from(data['rows']);
+    final moves = List<Map>.from(data['moves']);
+    final pending = moves.where((m) => m['review'] != 0).toList();
     final now = DateTime.now().toIso8601String();
     int total(int length) => rows
         .where(
           (r) =>
-              r['review'] == 0 &&
+              isSpending(r) &&
               expenseDay(r).startsWith(now.substring(0, length)),
         )
         .fold<int>(0, (a, r) => a + (r['amount'] as int));
-    final visible = rows
-        .where(
-          (r) =>
-              (categoryFilter == null ||
-                  expenseCategory(r) == categoryFilter) &&
-              matchesExpense(r, query),
-        )
-        .toList();
+    // Linked udhari moves are already visible as their expense row.
+    final visible = [
+      ...rows.where(
+        (r) =>
+            categoryFilter == null ||
+            (r['udhari'] == null && expenseCategory(r) == categoryFilter),
+      ),
+      ...moves.where(
+        (m) =>
+            m['review'] == 0 &&
+            m['entry_id'] == null &&
+            (categoryFilter == null ||
+                (categoryFilter == moneyInFilter && isMoneyIn(m))),
+      ),
+    ].where((r) => matchesExpense(r, query)).toList()..sort(compareNewest);
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
       itemCount: visible.length + 1,
@@ -295,10 +335,17 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SpendingCard(today: total(10), month: total(7)),
+              const SizedBox(height: 12),
+              NetSpendCard(
+                totals: totalsSince(rows, moves, data['totalsFrom']),
+                from: data['totalsFrom'],
+                onAddMoney: () => editMove('add'),
+              ),
+              if (pending.isNotEmpty) reviewIncoming(pending),
               const Padding(
                 padding: EdgeInsets.fromLTRB(4, 24, 0, 8),
                 child: Text(
-                  'Expenses',
+                  'Transactions',
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                 ),
               ),
@@ -328,6 +375,7 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
                   children: [
                     for (final key in <String?>[
                       null,
+                      moneyInFilter,
                       ...categories.keys,
                       if (rows.any((r) => r['category'] == null) ||
                           categoryFilter == 'Uncategorized')
@@ -337,6 +385,8 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
                         avatar: Icon(
                           key == null
                               ? Icons.apps
+                              : key == moneyInFilter
+                              ? Icons.south_west
                               : categories[key] ?? Icons.receipt_long_outlined,
                           size: 16,
                         ),
@@ -354,16 +404,17 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
               if (visible.isEmpty)
                 ListTile(
                   title: Text(
-                    rows.isEmpty
-                        ? 'No expenses yet'
+                    rows.isEmpty && moves.isEmpty
+                        ? 'No transactions yet'
                         : query.isEmpty
-                        ? 'No expenses in this category'
+                        ? 'Nothing in this category yet'
                         : 'No matching transactions',
                   ),
                 ),
             ],
           );
-        return expenseTile(c, visible[i - 1]);
+        final row = visible[i - 1];
+        return row['kind'] == null ? expenseTile(c, row) : moveTile(c, row);
       },
     );
   }
@@ -381,7 +432,7 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
         title: Text(r['name'] == '' ? (r['category'] ?? 'Expense') : r['name']),
         trailing: Text(money(r['amount'])),
         subtitle: Text(
-          '${transactionLabel(c, r)}\n${[if (r['category'] != null) r['category'], r['payment'] ?? appNames[r['source']] ?? (r['source'] == 'Manual' ? 'Added by you' : r['source'])].join(' · ')}${r["review"] == 1 ? "\nPossible duplicate · tap to review" : ""}',
+          '${transactionLabel(c, r)}\n${[if (r['udhari'] != null) 'Udhar to ${r['udhari']}, not in spending', if (r['category'] != null) r['category'], r['payment'] ?? appNames[r['source']] ?? (r['source'] == 'Manual' ? 'Added by you' : r['source'])].join(' · ')}${r["review"] == 1 ? "\nPossible duplicate · tap to review" : ""}',
         ),
         onTap: () => manage(r),
       ),
@@ -394,6 +445,8 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
     final totals = {
       for (final g in groups.entries) g.key: sumExpenses(g.value),
     };
+    final spent = totals.values.fold<int>(0, (a, b) => a + b);
+    final credited = creditedInMonth(List<Map>.from(data['moves']), key);
     final names = totals.keys.toList()
       ..sort((a, b) => totals[b]!.compareTo(totals[a]!));
     final now = DateTime.now();
@@ -427,8 +480,13 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
           color: panel,
           child: ListTile(
             title: const Text('Total spent'),
+            subtitle: credited == 0
+                ? null
+                : Text(
+                    'Credited ${money(credited)} · Net ${money(spent - credited)}',
+                  ),
             trailing: Text(
-              money(totals.values.fold<int>(0, (a, b) => a + b)),
+              money(spent),
               style: Theme.of(context).textTheme.titleLarge,
             ),
           ),
@@ -535,7 +593,12 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
         ),
       ),
       title: Text(
-        ['Pocket Ledger', 'Monthly breakdown', 'Automatic tracking'][tab],
+        [
+          'Pocket Ledger',
+          'Monthly breakdown',
+          'Udhari',
+          'Automatic tracking',
+        ][tab],
       ),
     ),
     body: SafeArea(
@@ -543,14 +606,22 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
           ? ListTile(title: Text(error!), onTap: refresh)
           : data.isEmpty
           ? const Center(child: CircularProgressIndicator())
-          : tab == 2
+          : tab == 3
           ? tracking()
+          : tab == 2
+          ? udhari()
           : tab == 1
           ? breakdown()
           : ledger(),
     ),
-    floatingActionButton: tab == 2
+    floatingActionButton: tab == 3 || data.isEmpty
         ? null
+        : tab == 2
+        ? FloatingActionButton.extended(
+            onPressed: () => editMove('lent'),
+            icon: const Icon(Icons.add),
+            label: const Text('Add udhari'),
+          )
         : FloatingActionButton.extended(
             onPressed: add,
             icon: const Icon(Icons.add),
@@ -567,6 +638,10 @@ class _LedgerPageState extends State<LedgerPage> with WidgetsBindingObserver {
         NavigationDestination(
           icon: Icon(Icons.bar_chart_rounded),
           label: 'Monthly',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.handshake_outlined),
+          label: 'Udhari',
         ),
         NavigationDestination(
           icon: Icon(Icons.sms_outlined),
