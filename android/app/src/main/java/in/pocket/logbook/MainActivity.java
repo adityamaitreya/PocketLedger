@@ -1,12 +1,12 @@
 package in.pocket.logbook;
 
 import android.content.*;
-import android.database.Cursor;
 import android.os.Build;
 import android.provider.Settings;
 import java.util.*;
 import io.flutter.embedding.android.FlutterActivity;
 import io.flutter.embedding.engine.FlutterEngine;
+import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 
 public class MainActivity extends FlutterActivity {
@@ -42,17 +42,11 @@ public class MainActivity extends FlutterActivity {
                 switch (call.method) {
                     case "state":
                         Map<String,Object> state = new HashMap<>();
-                        List<Map<String,Object>> rows = new ArrayList<>();
-                        try (Cursor c = ledger.getReadableDatabase().rawQuery("SELECT * FROM entries ORDER BY review DESC, coalesce(bankDate,date(coalesce(eventAt,time)/1000,'unixepoch','localtime')) DESC,coalesce(eventAt,time) DESC,id DESC", null)) {
-                            while (c.moveToNext()) {
-                                Map<String,Object> row = new HashMap<>();
-                                for (int i=0; i<c.getColumnCount(); i++)
-                                    row.put(c.getColumnName(i), c.getType(i)==Cursor.FIELD_TYPE_INTEGER ? c.getLong(i) : c.getString(i));
-                                rows.add(row);
-                            }
-                        }
+                        state.put("rows", Ledger.rows(ledger.getReadableDatabase(),
+                            "SELECT e.*,m.id AS moveId,p.name AS udhari FROM entries e LEFT JOIN money_moves m ON m.entry_id=e.id LEFT JOIN people p ON p.id=m.person_id"
+                            +" ORDER BY e.review DESC,coalesce(e.bankDate,date(coalesce(e.eventAt,e.time)/1000,'unixepoch','localtime')) DESC,coalesce(e.eventAt,e.time) DESC,e.id DESC"));
+                        Moves.state(ledger.getReadableDatabase(), state);
                         state.put("banks", BankProfiles.list(ledger.getReadableDatabase()));
-                        state.put("rows", rows);
                         state.put("senders", new ArrayList<>(Rules.SENDERS));
                         state.put("enabled", prefs.contains("sender"));
                         state.put("granted", checkSelfPermission(android.Manifest.permission.RECEIVE_SMS)==0);
@@ -72,6 +66,7 @@ public class MainActivity extends FlutterActivity {
                         if(parsed==null){result.success(null);return;}
                         Map<String,Object> preview=new HashMap<>();
                         preview.put("amount",parsed.amount);preview.put("merchant",parsed.merchant);
+                        preview.put("incoming",parsed.incoming);
                         preview.put("ref",parsed.ref);result.success(preview);return;
                     case "saveBank":
                         BankProfiles.save(ledger.getWritableDatabase(),call.argument("id"),call.argument("name"),call.argument("senders"),call.argument("sample"));
@@ -106,8 +101,7 @@ public class MainActivity extends FlutterActivity {
                         break;
                     case "edit":
                     case "add":
-                        long cents = new java.math.BigDecimal((String)call.argument("amount")).movePointRight(2).longValueExact();
-                        if(cents<=0) throw new IllegalArgumentException("Enter a positive amount");
+                        long cents = Ledger.paise(call.argument("amount"));
                         ContentValues entry = new ContentValues();
                         entry.put("amount",cents);
                         entry.put("name",(String)call.argument("name"));
@@ -122,8 +116,7 @@ public class MainActivity extends FlutterActivity {
                         String day = call.argument("date");
                         if(day!=null) entry.put("bankDate", java.time.LocalDate.parse(day).toString());
                         if(call.method.equals("edit")){
-                            int changed = ledger.getWritableDatabase().update("entries",entry,"id=? AND source='Manual'",new String[]{String.valueOf((Object)call.argument("id"))});
-                            if(changed!=1)throw new IllegalArgumentException("Expense no longer available");
+                            Moves.editEntry(ledger.getWritableDatabase(),call.argument("id"),entry);
                         } else {
                             entry.put("source","Manual");
                             entry.put("review",0);
@@ -133,7 +126,15 @@ public class MainActivity extends FlutterActivity {
                         }
                         break;
                     case "delete":
-                        ledger.getWritableDatabase().delete("entries","id=?",new String[]{call.arguments.toString()});
+                    case "saveMove":
+                    case "confirmIncoming":
+                    case "deleteMove":
+                    case "entryToUdhari":
+                    case "entryToIncoming":
+                    case "savePerson":
+                    case "deletePerson":
+                    case "settle":
+                        change(ledger.getWritableDatabase(), call);
                         break;
                     case "confirm":
                         ledger.getWritableDatabase().execSQL("UPDATE entries SET review=0 WHERE id=?",new Object[]{call.arguments});
@@ -143,6 +144,25 @@ public class MainActivity extends FlutterActivity {
                 result.success(null);
             } catch (RuntimeException ex) { result.error("ledger",ex.getMessage(),null); }
         });
+    }
+    /** Runs one change to the linked ledger tables. It is saved completely or not at all. */
+    private static void change(android.database.sqlite.SQLiteDatabase db, MethodCall call) {
+        db.beginTransaction();
+        try {
+            switch (call.method) {
+                case "delete": Moves.deleteEntry(db, call.arguments); break;
+                case "saveMove": Moves.save(db, call.arguments()); break;
+                case "confirmIncoming": Moves.confirm(db, call.arguments()); break;
+                case "deleteMove": Moves.delete(db, call.arguments); break;
+                case "entryToUdhari": Moves.lendEntry(db, call.arguments()); break;
+                case "entryToIncoming": Moves.creditEntry(db, call.arguments); break;
+                case "savePerson": Moves.savePerson(db, call.arguments()); break;
+                case "deletePerson": Moves.deletePerson(db, call.arguments); break;
+                case "settle": Moves.settle(db, call.arguments); break;
+                default: throw new IllegalArgumentException(call.method);
+            }
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
     }
     @Override protected void onStart() {
         super.onStart();

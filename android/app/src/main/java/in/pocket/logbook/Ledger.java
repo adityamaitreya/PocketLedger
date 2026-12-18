@@ -3,7 +3,7 @@ import android.content.*;
 import android.database.*;
 import android.database.sqlite.*;
 class Ledger extends SQLiteOpenHelper{
- Ledger(Context c){super(c,"ledger.db",null,7);}
+ Ledger(Context c){super(c,"ledger.db",null,8);}
  private static final String CREATE_PAYEES="CREATE TABLE payee_categories(payee TEXT PRIMARY KEY,category TEXT NOT NULL)";
  public void onCreate(SQLiteDatabase db){
   db.execSQL("CREATE TABLE entries(id INTEGER PRIMARY KEY,amount INTEGER,time INTEGER,name TEXT,source TEXT,ref TEXT,review INTEGER,bankDate TEXT,category TEXT,payment TEXT,note TEXT,eventAt INTEGER,timeKind TEXT)");
@@ -11,6 +11,7 @@ class Ledger extends SQLiteOpenHelper{
   BankProfiles.addUtkarsh(db);
   db.execSQL(CREATE_PAYEES);
   db.execSQL("CREATE TABLE seen(token TEXT PRIMARY KEY)");
+  Moves.create(db,System.currentTimeMillis());
  }
  public void onUpgrade(SQLiteDatabase db,int a,int b){if(a<2)db.execSQL("ALTER TABLE entries ADD COLUMN bankDate TEXT");
   if(a<3){
@@ -25,6 +26,26 @@ class Ledger extends SQLiteOpenHelper{
    db.execSQL("ALTER TABLE entries ADD COLUMN eventAt INTEGER");
    db.execSQL("ALTER TABLE entries ADD COLUMN timeKind TEXT");
   }
+  if(a<8)Moves.create(db,System.currentTimeMillis());
+ }
+ static java.util.List<java.util.Map<String,Object>> rows(SQLiteDatabase db,String sql,String... args){
+  java.util.List<java.util.Map<String,Object>> rows=new java.util.ArrayList<>();
+  try(Cursor c=db.rawQuery(sql,args)){
+   while(c.moveToNext()){
+    java.util.Map<String,Object> row=new java.util.HashMap<>();
+    for(int i=0;i<c.getColumnCount();i++)
+     row.put(c.getColumnName(i),c.getType(i)==Cursor.FIELD_TYPE_INTEGER?c.getLong(i):c.getString(i));
+    rows.add(row);
+   }
+  }
+  return rows;
+ }
+ static long paise(String amount){
+  long paise;
+  try{paise=new java.math.BigDecimal(amount).movePointRight(2).longValueExact();}
+  catch(ArithmeticException|NumberFormatException invalid){throw new IllegalArgumentException("Enter an amount with up to two decimal places");}
+  if(paise<=0)throw new IllegalArgumentException("Enter a positive amount");
+  return paise;
  }
  void categorize(long id,String category,boolean remember){
   if(category==null || category.trim().isEmpty())throw new IllegalArgumentException("Choose a category");
@@ -41,7 +62,7 @@ class Ledger extends SQLiteOpenHelper{
  }
  static synchronized void capture(Context c,String text,String source,String event,long messageTime){
   boolean sms="SMS".equals(source)||source.endsWith(" · SMS");
-  Rules r=sms?Rules.parseSms(text,messageTime):Rules.parse(text);
+  Rules r=sms?Rules.parseSms(text,messageTime):Rules.parseAlert(text);
   if(r==null)return;
   try(Ledger l=new Ledger(c)){
    SQLiteDatabase d=l.getWritableDatabase();
@@ -53,6 +74,10 @@ class Ledger extends SQLiteOpenHelper{
     String key=java.util.UUID.nameUUIDFromBytes((event+":"+r.amount+":"+r.ref+":"+r.merchant).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
     ContentValues v=new ContentValues();v.put("token",key);
     if(d.insertWithOnConflict("seen",null,v,SQLiteDatabase.CONFLICT_IGNORE)==-1)return;
+    if(r.incoming){
+     Moves.capture(d,r,source,sms,now,eventAt);
+     d.setTransactionSuccessful();
+    }else{
     int state=0;
     try(Cursor x=d.rawQuery("SELECT ref,name,time,source,id FROM entries WHERE source!='Manual' AND amount=? AND (time>=? OR (ref!='' AND ref=?))",new String[]{""+r.amount,""+(now-300000),r.ref})){
      while(x.moveToNext()){
@@ -71,6 +96,7 @@ class Ledger extends SQLiteOpenHelper{
     }
     if(state!=2)d.execSQL("INSERT INTO entries(amount,time,name,source,ref,review,bankDate,eventAt,timeKind,category) VALUES(?,?,?,?,?,?,?,?,?,(SELECT category FROM payee_categories WHERE payee=lower(trim(?))))",new Object[]{r.amount,now,r.merchant,source,r.ref,state,r.bankDate,eventAt,kind,r.merchant});
     d.setTransactionSuccessful();
+    }
    }finally{d.endTransaction();}
   }
   c.sendBroadcast(new Intent("in.pocket.logbook.CHANGED").setPackage(c.getPackageName()));

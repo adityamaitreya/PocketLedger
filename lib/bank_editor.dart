@@ -79,10 +79,11 @@ class _BankEditorState extends State<BankEditor> {
         );
         if (!mounted) return;
         message = row == null
-            ? 'No outgoing payment recognized.'
+            ? 'No payment recognized.'
             : [
-                'Amount ₹${(row["amount"] / 100).toStringAsFixed(2)}',
-                if (row['merchant'] != '') 'Payee ${row["merchant"]}',
+                '${row["incoming"] ? "Money received" : "Amount"} ₹${(row["amount"] / 100).toStringAsFixed(2)}',
+                if (row['merchant'] != '')
+                  '${row["incoming"] ? "From" : "Payee"} ${row["merchant"]}',
                 if (row['ref'] != '') 'Reference ${row["ref"]}',
               ].join('\n');
       } else {
